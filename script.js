@@ -17,7 +17,9 @@ const smoothstep = (e0, e1, x) => {
  * Rotate a 3D point { x, y, z } around the X, Y, and Z axes (radians).
  */
 function rotate3D(p, rx = 0, ry = 0, rz = 0) {
-    let { x, y, z } = p;
+    let x = p.x !== undefined ? p.x : p.lx;
+    let y = p.y !== undefined ? p.y : p.ly;
+    let z = p.z !== undefined ? p.z : p.lz;
 
     if (rz !== 0) {
         const cosZ = Math.cos(rz);
@@ -39,6 +41,19 @@ function rotate3D(p, rx = 0, ry = 0, rz = 0) {
     const z2 = y * sinX + z1 * cosX;
 
     return { x: x1, y: y2, z: z2 };
+}
+
+/**
+ * Create a linear gradient safely, guarding against zero-length or non-finite coordinates.
+ */
+function safeLinearGradient(x0, y0, x1, y1) {
+    if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1) || !Number.isFinite(y1)) {
+        return ctx.createLinearGradient(0, 0, 1, 1);
+    }
+    if (Math.hypot(x1 - x0, y1 - y0) < 1) {
+        return ctx.createLinearGradient(x0, y0, x0 + 1, y0 + 1);
+    }
+    return ctx.createLinearGradient(x0, y0, x1, y1);
 }
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5)); // ~137.5 degrees
@@ -83,7 +98,6 @@ function buildConvergingStem(cx, cy, cz, scale, bundleOffsetX, thickness = 1.0) 
         spinePoints.push({ x: sx, y: sy, t });
     }
 
-    // Fine fuzzy micro-strokes along the stem surface
     const stemStrokes = [];
     const strokeCount = Math.floor(stemHeight * 0.85);
     for (let i = 0; i < strokeCount; i++) {
@@ -137,78 +151,64 @@ function createEmeraldLeaf(anchorX, anchorY, scale, angle, length, width, heartS
     const outline = [];
     const steps = 16;
 
-    // Right side from base to tip
+    const getWidth = (u) => {
+        const s = Math.max(0, Math.sin(clamp(u, 0, 1) * Math.PI));
+        if (heartShaped) {
+            return Math.pow(s, 0.52) * (1.15 - u * 0.35) * width;
+        }
+        return Math.pow(s, 0.65) * (1 - u * 0.25) * width;
+    };
+
     for (let i = 0; i <= steps; i++) {
         const u = i / steps;
-        let w;
-        if (heartShaped) {
-            // Broad heart-shaped lobe near base, tapering to pointed tip
-            w = Math.sin(Math.pow(u, 0.52) * Math.PI) * (1.15 - u * 0.35) * width;
-        } else {
-            w = Math.sin(Math.pow(u, 0.65) * Math.PI) * (1 - u * 0.25) * width;
-        }
+        const w = getWidth(u);
         const lx = u * length;
-        const ly = w;
         outline.push({
-            x: anchorX + cosA * lx - sinA * ly,
-            y: anchorY + sinA * lx + cosA * ly
+            x: anchorX + cosA * lx - sinA * w,
+            y: anchorY + sinA * lx + cosA * w
         });
     }
-    // Left side from tip back to base
     for (let i = steps; i >= 0; i--) {
         const u = i / steps;
-        let w;
-        if (heartShaped) {
-            w = Math.sin(Math.pow(u, 0.52) * Math.PI) * (1.15 - u * 0.35) * width;
-        } else {
-            w = Math.sin(Math.pow(u, 0.65) * Math.PI) * (1 - u * 0.25) * width;
-        }
+        const w = getWidth(u);
         const lx = u * length;
-        const ly = -w;
         outline.push({
-            x: anchorX + cosA * lx - sinA * ly,
-            y: anchorY + sinA * lx + cosA * ly
+            x: anchorX + cosA * lx + sinA * w,
+            y: anchorY + sinA * lx - cosA * w
         });
     }
 
-    // Glowing green vein & surface micro-strokes
     const strokes = [];
     const veinCount = heartShaped ? 18 : 12;
     for (let v = 0; v < veinCount; v++) {
         const side = v % 2 === 0 ? 1 : -1;
         const uBase = 0.1 + (v / veinCount) * 0.72;
-        const wMax = (heartShaped ? Math.sin(Math.pow(uBase, 0.52) * Math.PI) * (1.15 - uBase * 0.35) : Math.sin(Math.pow(uBase, 0.65) * Math.PI) * (1 - uBase * 0.25)) * width;
+        const wMax = getWidth(uBase);
 
         for (let k = 0; k < 6; k++) {
             const frac = k / 6;
-            const u = uBase + frac * 0.16;
+            const u = clamp(uBase + frac * 0.16, 0, 1);
             const ly = side * frac * wMax * 0.92;
             const lx = u * length;
             const px = anchorX + cosA * lx - sinA * ly;
             const py = anchorY + sinA * lx + cosA * ly;
 
-            const vx = cosA * 3.5 * scale - sinA * side * 2.5 * scale;
-            const vy = sinA * 3.5 * scale + cosA * side * 2.5 * scale;
-
             strokes.push({
                 x: px,
                 y: py,
-                vx,
-                vy,
+                vx: cosA * 3.5 * scale - sinA * side * 2.5 * scale,
+                vy: sinA * 3.5 * scale + cosA * side * 2.5 * scale,
                 color: `rgba(${Math.floor(lerp(42, 92, frac))}, ${Math.floor(lerp(115, 178, frac))}, ${Math.floor(lerp(35, 68, frac))}, 0.55)`,
                 lineWidth: 0.9 * scale
             });
         }
     }
 
-    // Center midrib vein strokes
     for (let m = 0; m < 18; m++) {
         const u = m / 18;
-        const px = anchorX + cosA * u * length;
-        const py = anchorY + sinA * u * length;
         strokes.push({
-            x: px,
-            y: py,
+            x: anchorX + cosA * u * length,
+            y: anchorY + sinA * u * length,
             vx: cosA * 5 * scale,
             vy: sinA * 5 * scale,
             color: "rgba(95, 172, 65, 0.65)",
@@ -216,22 +216,18 @@ function createEmeraldLeaf(anchorX, anchorY, scale, angle, length, width, heartS
         });
     }
 
-    // Surface fuzzy micro-dots/strokes
     const fuzzCount = heartShaped ? 130 : 75;
     for (let f = 0; f < fuzzCount; f++) {
         const u = Math.pow(Math.random(), 0.85);
         const side = (Math.random() - 0.5) * 2;
-        const wMax = (heartShaped ? Math.sin(Math.pow(u, 0.52) * Math.PI) * (1.15 - u * 0.35) : Math.sin(Math.pow(u, 0.65) * Math.PI) * (1 - u * 0.25)) * width;
+        const wMax = getWidth(u);
         const lx = u * length;
         const ly = side * wMax * 0.95;
-
-        const px = anchorX + cosA * lx - sinA * ly;
-        const py = anchorY + sinA * lx + cosA * ly;
         const isRim = Math.abs(side) > 0.84;
 
         strokes.push({
-            x: px,
-            y: py,
+            x: anchorX + cosA * lx - sinA * ly,
+            y: anchorY + sinA * lx + cosA * ly,
             vx: cosA * 3.2 * scale,
             vy: sinA * 3.2 * scale,
             color: isRim
@@ -255,26 +251,22 @@ function createEmeraldLeaf(anchorX, anchorY, scale, angle, length, width, heartS
 }
 
 /**
- * Create a single painterly petal (opaque gradient fill + 90 directional micro-strokes + fuzzy cream rim).
+ * Build a soft rounded-tip petal with opaque gradient fill and 40 glowing hairline strokes.
  */
 function buildPainterlyPetal(baseAngle, petalLen, petalWidth, zBase, scale, isInner) {
     const cosA = Math.cos(baseAngle);
     const sinA = Math.sin(baseAngle);
-
-    // Slight natural ruffle at the tip
     const rufflePhase = Math.random() * Math.PI * 2;
-    const tipCurlZ = zBase - (10 + Math.random() * 8) * scale;
 
-    // 1. Build 3D perimeter contour for opaque solid base fill
-    const contour = [];
-    const steps = 9;
-    const samplePoint = (u, vSide) => {
-        // Rounded, slightly ruffled petal silhouette (never a sharp triangle)
-        const ruffle = u > 0.72 ? Math.sin(u * 18 + rufflePhase) * 1.1 * scale : 0;
-        const widthProfile = Math.pow(Math.sin(u * Math.PI), 0.5) * (0.55 + 0.45 * Math.sin(u * Math.PI * 0.82));
+    const samplePoint = (rawU, vSide) => {
+        const u = clamp(rawU, 0, 1);
+        const sinU = Math.max(0, Math.sin(u * Math.PI));
+        const ruffle = u > 0.72 ? Math.sin(u * 18 + rufflePhase) * 0.9 * scale : 0;
+        const widthProfile = Math.pow(sinU, 0.52) * (0.58 + 0.42 * Math.sin(u * Math.PI * 0.84));
         const localR = 28 * scale + u * petalLen;
         const localSpread = vSide * petalWidth * widthProfile + ruffle;
-        const curlZ = zBase + Math.sin(u * Math.PI * 0.65) * 6 * scale - Math.pow(u, 1.75) * 14 * scale;
+        const curlZ = zBase + Math.sin(u * Math.PI * 0.65) * 5 * scale - Math.pow(u, 1.75) * 14 * scale;
+
         return {
             lx: cosA * localR - sinA * localSpread,
             ly: sinA * localR + cosA * localSpread,
@@ -282,62 +274,43 @@ function buildPainterlyPetal(baseAngle, petalLen, petalWidth, zBase, scale, isIn
         };
     };
 
+    // Rounded-tip petal contour (u strictly within [0, 1])
+    const contour = [];
+    const steps = 9;
     for (let i = 0; i <= steps; i++) contour.push(samplePoint(i / steps, 1));
-    // Rounded tip arc
-    contour.push(samplePoint(1.0, 0.42));
-    contour.push(samplePoint(1.015, 0.0));
-    contour.push(samplePoint(1.0, -0.42));
+    contour.push(samplePoint(0.99, 0.45));
+    contour.push(samplePoint(1.0, 0.0));
+    contour.push(samplePoint(0.99, -0.45));
     for (let i = steps; i >= 0; i--) contour.push(samplePoint(i / steps, -1));
 
     const basePt = samplePoint(0.0, 0.0);
     const tipPt = samplePoint(1.0, 0.0);
-    const midPt = samplePoint(0.52, 0.0);
+    const midPt = samplePoint(0.5, 0.0);
 
-    // 2. Dense directional micro-strokes (80-110 per petal) + fuzzy cream-white rim highlight
+    // 40 fine glowing golden-yellow & cream-white hairline strokes along petal length & outer rim
     const microStrokes = [];
-    const strokeCount = 92;
+    const strokeCount = 40;
     for (let k = 0; k < strokeCount; k++) {
-        const u = Math.pow(Math.random(), 0.9);
-        const v = (Math.random() - 0.5) * 2;
-        const absV = Math.abs(v);
-        const isRim = absV > 0.82 || u > 0.9;
+        const isRim = k < 10;
+        const u = isRim ? 0.25 + (k / 10) * 0.72 : Math.pow(Math.random(), 0.85) * 0.92;
+        const v = isRim ? (k % 2 === 0 ? 0.92 : -0.92) : (Math.random() - 0.5) * 1.7;
 
-        const pt = samplePoint(u, v * 0.96);
-        const ptNext = samplePoint(Math.min(1.02, u + 0.045 + Math.random() * 0.03), v * 0.96);
+        const pt = samplePoint(u, v);
+        const ptNext = samplePoint(Math.min(1.0, u + 0.08), v);
 
-        let color;
-        let lineWidth;
-        if (isRim) {
-            color = `rgba(255, 246, 198, ${(0.38 + Math.random() * 0.35).toFixed(2)})`;
-            lineWidth = (0.7 + Math.random() * 0.5) * scale;
-        } else if (u < 0.26) {
-            // Deep burnt-amber shading near base
-            const r = Math.floor(lerp(145, 215, u / 0.26));
-            const g = Math.floor(lerp(68, 128, u / 0.26));
-            const b = Math.floor(lerp(8, 18, u / 0.26));
-            color = `rgba(${r}, ${g}, ${b}, ${(0.55 + Math.random() * 0.3).toFixed(2)})`;
-            lineWidth = (0.85 + Math.random() * 0.6) * scale;
-        } else {
-            // Luminous golden-yellow & warm yellow micro-strokes
-            const tCol = (u - 0.26) / 0.74;
-            const r = Math.floor(lerp(236, 255, tCol));
-            const g = Math.floor(lerp(168, 224, tCol) - absV * 14);
-            const b = Math.floor(lerp(22, 92, tCol));
-            color = `rgba(${r}, ${g}, ${b}, ${(0.48 + Math.random() * 0.36).toFixed(2)})`;
-            lineWidth = (0.75 + Math.random() * 0.65) * scale;
-        }
+        const color = isRim
+            ? `rgba(255, 245, 195, ${(0.45 + Math.random() * 0.3).toFixed(2)})`
+            : `rgba(255, ${Math.floor(lerp(185, 232, u))}, ${Math.floor(lerp(42, 118, u))}, ${(0.48 + Math.random() * 0.32).toFixed(2)})`;
 
         microStrokes.push({
             lx: pt.lx,
             ly: pt.ly,
-            lz: pt.lz + 0.5 * scale,
+            lz: pt.lz + 0.4 * scale,
             lx2: ptNext.lx,
             ly2: ptNext.ly,
-            lz2: ptNext.lz + 0.5 * scale,
-            hasDot: Math.random() > 0.55,
-            dotSize: (0.65 + Math.random() * 0.65) * scale,
+            lz2: ptNext.lz + 0.4 * scale,
             color,
-            lineWidth
+            lineWidth: (isRim ? 0.85 : 0.75 + Math.random() * 0.45) * scale
         });
     }
 
@@ -349,24 +322,24 @@ function buildPainterlyPetal(baseAngle, petalLen, petalWidth, zBase, scale, isIn
         midPt,
         microStrokes,
         isInner,
-        tipCurlZ,
         sortZ: 0
     };
 }
 
 /**
- * Create a green sepal leaf for the calyx cup behind the flower head.
+ * Build a green sepal leaf for the 3D calyx cup.
  */
 function buildSepal(baseAngle, sepalLen, sepalWidth, zOffset, scale) {
     const cosA = Math.cos(baseAngle);
     const sinA = Math.sin(baseAngle);
 
-    const samplePoint = (u, vSide) => {
-        const widthProfile = Math.sin(Math.pow(u, 0.7) * Math.PI) * (1 - u * 0.3);
-        const localR = 10 * scale + u * sepalLen;
+    const samplePoint = (rawU, vSide) => {
+        const u = clamp(rawU, 0, 1);
+        const sinU = Math.max(0, Math.sin(u * Math.PI));
+        const widthProfile = Math.pow(sinU, 0.65) * (1 - u * 0.35);
+        const localR = 8 * scale + u * sepalLen;
         const localSpread = vSide * sepalWidth * widthProfile;
-        // Cupped backward around the receptacle base
-        const curlZ = zOffset - Math.sin(u * Math.PI * 0.65) * 12 * scale - u * 10 * scale;
+        const curlZ = zOffset - Math.sin(u * Math.PI * 0.65) * 10 * scale - u * 12 * scale;
         return {
             lx: cosA * localR - sinA * localSpread,
             ly: sinA * localR + cosA * localSpread,
@@ -380,11 +353,11 @@ function buildSepal(baseAngle, sepalLen, sepalWidth, zOffset, scale) {
     for (let i = steps; i >= 0; i--) contour.push(samplePoint(i / steps, -1));
 
     const microStrokes = [];
-    for (let k = 0; k < 24; k++) {
-        const u = Math.random() * 0.92;
-        const v = (Math.random() - 0.5) * 1.8;
+    for (let k = 0; k < 16; k++) {
+        const u = Math.random() * 0.88;
+        const v = (Math.random() - 0.5) * 1.5;
         const pt = samplePoint(u, v);
-        const pt2 = samplePoint(Math.min(1, u + 0.08), v);
+        const pt2 = samplePoint(Math.min(1, u + 0.1), v);
         microStrokes.push({
             lx: pt.lx,
             ly: pt.ly,
@@ -392,7 +365,7 @@ function buildSepal(baseAngle, sepalLen, sepalWidth, zOffset, scale) {
             lx2: pt2.lx,
             ly2: pt2.ly,
             lz2: pt2.lz,
-            color: `rgba(${Math.floor(lerp(32, 76, u))}, ${Math.floor(lerp(88, 146, u))}, ${Math.floor(lerp(24, 52, u))}, 0.72)`,
+            color: `rgba(${Math.floor(lerp(32, 82, u))}, ${Math.floor(lerp(95, 158, u))}, ${Math.floor(lerp(24, 56, u))}, 0.72)`,
             lineWidth: 0.85 * scale
         });
     }
@@ -409,41 +382,47 @@ function buildSepal(baseAngle, sepalLen, sepalWidth, zOffset, scale) {
 }
 
 /**
- * Build a full blooming sunflower with opaque painterly petals, 680-dot velvety 3D dome,
- * green sepal calyx cup, and converging green stem.
+ * Build a full blooming sunflower: 24 outer + 22 inner petals, 500-dot 3-tone receptacle,
+ * 16-sepal calyx cup, and converging stem.
  */
-function createSunflower(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffsetX = 0) {
+function createSunflower(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffsetX = 0, isBackTurned = false) {
     const headItems = [];
     const diskRadius = 36 * scale;
 
-    // 1. 22 Outer Petals + 20 Inner Staggered Petals (opaque fill + dense micro-strokes)
-    const outerCount = 22;
+    // 1. 24 Outer Petals + 22 Inner Staggered Petals
+    const outerCount = 24;
     for (let p = 0; p < outerCount; p++) {
-        const angle = (p / outerCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.07;
+        const angle = (p / outerCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.06;
         const len = (72 + (Math.random() - 0.5) * 14) * scale;
-        const wid = (18 + (Math.random() - 0.5) * 3.5) * scale;
+        const wid = (18 + (Math.random() - 0.5) * 3) * scale;
         headItems.push(buildPainterlyPetal(angle, len, wid, -5 * scale, scale, false));
     }
 
-    const innerCount = 20;
+    const innerCount = 22;
     for (let p = 0; p < innerCount; p++) {
-        const angle = (p / innerCount) * Math.PI * 2 + Math.PI / innerCount + (Math.random() - 0.5) * 0.07;
+        const angle = (p / innerCount) * Math.PI * 2 + Math.PI / innerCount + (Math.random() - 0.5) * 0.06;
         const len = (62 + (Math.random() - 0.5) * 12) * scale;
         const wid = (16.5 + (Math.random() - 0.5) * 3) * scale;
         headItems.push(buildPainterlyPetal(angle, len, wid, 2 * scale, scale, true));
     }
 
-    // 2. Sculpted Green Sepal Cup (Calyx) behind the receptacle
+    // 2. Sculpted Green Sepal Cup (Calyx)
+    const calyxItems = [];
     const sepalCount = 16;
     for (let s = 0; s < sepalCount; s++) {
         const layer = s % 2;
         const angle = (s / sepalCount) * Math.PI * 2 + layer * 0.18;
         const len = (40 + layer * 8) * scale;
         const wid = 13 * scale;
-        headItems.push(buildSepal(angle, len, wid, (-10 - layer * 4) * scale, scale));
+        const sepal = buildSepal(angle, len, wid, (-10 - layer * 4) * scale, scale);
+        if (isBackTurned) {
+            calyxItems.push(sepal);
+        } else {
+            headItems.push(sepal);
+        }
     }
 
-    // 3. Velvety 3D Seed Receptacle (Opaque #1a0b03 dome + 680 phyllotaxis micro-dots)
+    // 3. 3-Tone Velvety Center Disk (#1b0b03 base + 500 golden-angle phyllotaxis dots)
     const domePerimeter = [];
     const perimSteps = 28;
     for (let i = 0; i < perimSteps; i++) {
@@ -456,40 +435,39 @@ function createSunflower(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffsetX =
     }
 
     const seedDots = [];
-    const seedCount = 680;
+    const seedCount = 500;
     for (let i = 0; i < seedCount; i++) {
         const rNorm = Math.sqrt(i / seedCount);
         const r = rNorm * diskRadius;
         const theta = i * GOLDEN_ANGLE;
-        const domeZ = Math.cos(rNorm * (Math.PI / 2)) * 21 * scale;
+        const domeZ = Math.cos(rNorm * (Math.PI / 2)) * 20 * scale;
         const x = Math.cos(theta) * r;
         const y = Math.sin(theta) * r;
         const jitter = (Math.random() - 0.5) * 12;
 
         let rCol, gCol, bCol, size, isStamen = false;
 
-        // Irregular cluster of bright golden-yellow stamens in center (r < 0.18)
-        const eyeBoundary = 0.18 + Math.sin(theta * 3) * 0.03;
-        if (rNorm < eyeBoundary) {
+        if (rNorm < 0.18) {
+            // Bright golden-yellow center cluster (r < 0.18)
             rCol = clamp(Math.floor(248 + jitter * 0.4), 0, 255);
             gCol = clamp(Math.floor(204 + jitter * 0.5), 0, 255);
             bCol = clamp(Math.floor(54 + jitter * 0.4), 0, 255);
-            size = (1.1 + Math.random() * 0.75) * scale;
+            size = (1.15 + Math.random() * 0.75) * scale;
             isStamen = true;
         } else if (rNorm <= 0.76) {
-            // Deep velvety dark-brown middle ring (0.18 - 0.76)
+            // Deep dark-brown ring (0.18 - 0.76)
             const midMix = smoothstep(0.18, 0.76, rNorm);
             rCol = clamp(Math.floor(lerp(24, 58, midMix) + jitter * 0.5), 0, 255);
             gCol = clamp(Math.floor(lerp(10, 24, midMix) + jitter * 0.3), 0, 255);
             bCol = clamp(Math.floor(lerp(4, 9, midMix) + jitter * 0.2), 0, 255);
-            size = (1.15 + Math.random() * 0.85) * scale;
+            size = (1.2 + Math.random() * 0.85) * scale;
         } else {
-            // Warm rust-orange ring of tiny fuzzy florets around outer edge (0.76 - 1.0)
+            // Warm rust-orange outer ring (0.76 - 1.0)
             const rimMix = smoothstep(0.76, 1.0, rNorm);
-            rCol = clamp(Math.floor(lerp(168, 232, rimMix) + jitter), 0, 255);
-            gCol = clamp(Math.floor(lerp(76, 134, rimMix) + jitter * 0.6), 0, 255);
+            rCol = clamp(Math.floor(lerp(170, 234, rimMix) + jitter), 0, 255);
+            gCol = clamp(Math.floor(lerp(76, 136, rimMix) + jitter * 0.6), 0, 255);
             bCol = clamp(Math.floor(lerp(12, 26, rimMix) + jitter * 0.2), 0, 255);
-            size = (1.05 + Math.random() * 0.8) * scale;
+            size = (1.1 + Math.random() * 0.8) * scale;
             isStamen = true;
         }
 
@@ -508,14 +486,18 @@ function createSunflower(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffsetX =
         });
     }
 
-    headItems.push({
+    const receptacle = {
         type: "receptacle",
         domePerimeter,
         apex: { lx: 0, ly: 0, lz: 16 * scale },
         seedDots,
         diskRadius,
         sortZ: 0
-    });
+    };
+
+    if (!isBackTurned) {
+        headItems.push(receptacle);
+    }
 
     const stem = buildConvergingStem(cx, cy, cz, scale, bundleOffsetX, 1.0);
 
@@ -527,112 +509,95 @@ function createSunflower(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffsetX =
         tiltX,
         tiltY,
         phase,
+        isBackTurned,
         headItems,
+        calyxItems,
+        receptacle,
         stem
     });
 }
 
 /**
- * Top-center spiky unopened sunflower bud with long, pointed, crown-like dark-green bracts.
+ * Top-center unopened sunflower bud: 12 pointed, overlapping dark-emerald sepals/bracts (#164a1c to #2d7a32).
  */
 function createSunflowerBud(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffsetX = 0) {
     const headItems = [];
 
-    // Opaque dark-emerald core + subtle golden crown
+    // Subtle golden-amber inner bud heart tucked inside the sepals
     const corePerimeter = [];
-    for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2;
+    for (let i = 0; i < 14; i++) {
+        const a = (i / 14) * Math.PI * 2;
         corePerimeter.push({
-            lx: Math.cos(a) * 16 * scale,
-            ly: -4 * scale + Math.sin(a) * 14 * scale,
-            lz: Math.sin(a) * 12 * scale
-        });
-    }
-
-    const coreDots = [];
-    for (let i = 0; i < 75; i++) {
-        const theta = i * GOLDEN_ANGLE;
-        const r = Math.sqrt(i / 75) * 11 * scale;
-        coreDots.push({
-            lx: Math.cos(theta) * r,
-            ly: -14 * scale + Math.random() * 6 * scale,
-            lz: Math.sin(theta) * r,
-            lvx: 0,
-            lvy: 0,
-            lvz: 0,
-            rCol: 225,
-            gCol: 165,
-            bCol: 36,
-            size: (0.95 + Math.random() * 0.6) * scale,
-            isStamen: false
+            lx: Math.cos(a) * 14 * scale,
+            ly: 4 * scale + Math.sin(a) * 14 * scale,
+            lz: Math.sin(a) * 10 * scale
         });
     }
 
     headItems.push({
-        type: "receptacle",
+        type: "budCore",
         domePerimeter: corePerimeter,
-        apex: { lx: 0, ly: -8 * scale, lz: 10 * scale },
-        seedDots: coreDots,
-        diskRadius: 16 * scale,
+        apex: { lx: 0, ly: -6 * scale, lz: 6 * scale },
         sortZ: 0
     });
 
-    // Long, pointed, crown-like dark-green bracts flaring outward
-    const bractCount = 14;
+    // 12 pointed, overlapping dark-emerald sepals/bracts (#164a1c to #2d7a32)
+    const bractCount = 12;
     for (let b = 0; b < bractCount; b++) {
         const layer = b % 2;
-        const angle = (b / bractCount) * Math.PI * 2 + layer * 0.22;
+        const angle = (b / bractCount) * Math.PI * 2 + layer * 0.24;
         const cosA = Math.cos(angle);
         const sinA = Math.sin(angle);
-        const len = (42 + (b % 3) * 6) * scale;
-        const wid = 8.5 * scale;
+        const len = (48 + (b % 3) * 7) * scale;
+        const wid = 13.5 * scale;
 
-        const sampleBract = (u, vSide) => {
-            // Cup inward at base, flare outward into sharp spiky points at tips
-            const flareR = 13 * scale + Math.pow(u, 1.45) * 24 * scale + layer * 5 * scale;
-            const widthProfile = Math.sin(Math.pow(u, 0.55) * Math.PI) * (1 - u * 0.65);
+        const sampleBract = (rawU, vSide) => {
+            const u = clamp(rawU, 0, 1);
+            const sinU = Math.max(0, Math.sin(u * Math.PI));
+            const flareR = 10 * scale + Math.sin(u * Math.PI * 0.55) * 14 * scale + Math.pow(u, 1.8) * 18 * scale + layer * 4 * scale;
+            const widthProfile = Math.pow(sinU, 0.55) * (1 - u * 0.55);
             const spread = vSide * wid * widthProfile;
             return {
                 lx: cosA * flareR - sinA * spread,
-                ly: 12 * scale - u * len,
+                ly: 20 * scale - u * len,
                 lz: sinA * flareR + cosA * spread
             };
         };
 
         const contour = [];
-        for (let i = 0; i <= 7; i++) contour.push(sampleBract(i / 7, 1));
-        for (let i = 7; i >= 0; i--) contour.push(sampleBract(i / 7, -1));
+        for (let i = 0; i <= 8; i++) contour.push(sampleBract(i / 8, 1));
+        for (let i = 8; i >= 0; i--) contour.push(sampleBract(i / 8, -1));
 
         const microStrokes = [];
-        for (let k = 0; k < 28; k++) {
-            const u = Math.random() * 0.9;
-            const v = (Math.random() - 0.5) * 1.6;
+        for (let k = 0; k < 26; k++) {
+            const u = Math.random() * 0.88;
+            const v = (Math.random() - 0.5) * 1.5;
             const pt = sampleBract(u, v);
-            const pt2 = sampleBract(Math.min(1, u + 0.08), v);
+            const pt2 = sampleBract(Math.min(1, u + 0.1), v);
             microStrokes.push({
                 lx: pt.lx,
                 ly: pt.ly,
-                lz: pt.lz,
+                lz: pt.lz + 0.4 * scale,
                 lx2: pt2.lx,
                 ly2: pt2.ly,
-                lz2: pt2.lz,
-                color: `rgba(${Math.floor(lerp(22, 68, u))}, ${Math.floor(lerp(68, 134, u))}, ${Math.floor(lerp(20, 48, u))}, 0.78)`,
-                lineWidth: 0.85 * scale
+                lz2: pt2.lz + 0.4 * scale,
+                color: `rgba(${Math.floor(lerp(30, 88, u))}, ${Math.floor(lerp(98, 175, u))}, ${Math.floor(lerp(32, 68, u))}, 0.8)`,
+                lineWidth: 0.9 * scale
             });
         }
 
         headItems.push({
-            type: "sepal",
+            type: "budBract",
             contour,
             basePt: sampleBract(0, 0),
             tipPt: sampleBract(1, 0),
-            midPt: sampleBract(0.5, 0),
+            midPt: sampleBract(0.45, 0),
             microStrokes,
             sortZ: 0
         });
     }
 
-    const stem = buildConvergingStem(cx, cy, cz, scale, bundleOffsetX, 0.75);
+    const stem = buildConvergingStem(cx, cy, cz, scale, bundleOffsetX, 0.82);
     flowers.push({
         cx,
         cy,
@@ -641,7 +606,10 @@ function createSunflowerBud(cx, cy, cz, scale, tiltX, tiltY, phase, bundleOffset
         tiltX,
         tiltY,
         phase,
+        isBackTurned: false,
         headItems,
+        calyxItems: [],
+        receptacle: null,
         stem
     });
 }
@@ -652,21 +620,18 @@ function initScene() {
     const s = Math.min(W, H) / 750;
 
     // Tight, overlapping center-clustered 5-element bouquet composition
-    createSunflower(W * 0.40, H * 0.28, 25, 1.12 * s, 0.14, 0.32, 0.0, -14);  // 1. Top-left hero bloom
-    createSunflower(W * 0.62, H * 0.43, 10, 0.95 * s, 0.08, -0.38, 1.5, 10);  // 2. Mid-right bloom
-    createSunflower(W * 0.38, H * 0.63, 16, 0.78 * s, -0.18, 0.42, 3.0, -16); // 3. Lower-left bloom
-    createSunflower(W * 0.62, H * 0.66, -8, 0.76 * s, 0.20, 2.45, 4.2, 14);   // 4. Lower-right back-turned bloom
-    createSunflowerBud(W * 0.53, H * 0.13, -20, 0.75 * s, 0.10, -0.15, 2.2, 2); // 5. Top-center spiky unopened bud
+    createSunflower(W * 0.40, H * 0.28, 25, 1.12 * s, 0.14, 0.32, 0.0, -14, false);  // 1. Top-left hero bloom
+    createSunflower(W * 0.62, H * 0.43, 10, 0.95 * s, 0.08, -0.38, 1.5, 10, false);  // 2. Mid-right bloom
+    createSunflower(W * 0.38, H * 0.63, 16, 0.78 * s, -0.18, 0.42, 3.0, -16, false); // 3. Lower-left bloom
+    createSunflower(W * 0.62, H * 0.66, -8, 0.76 * s, 0.20, 2.45, 4.2, 14, true);    // 4. Lower-right back-turned bloom
+    createSunflowerBud(W * 0.53, H * 0.13, -20, 0.76 * s, 0.10, -0.15, 2.2, 2);      // 5. Top-center spiky unopened bud
 
-    // Sort flowers back-to-front by cz
     flowers.sort((a, b) => a.cz - b.cz);
 
     // Lush solid-core emerald leaves (strictly behind all flower heads)
-    // 1. Large, broad, heart-shaped dark-emerald leaf tucked in the center gap
     backgroundLeaves.push(
         createEmeraldLeaf(W * 0.50, H * 0.55, s, -2.05, 145 * s, 54 * s, true, 0.8, 0.52)
     );
-    // 2. Two smaller side leaves along the lower stem bundle
     backgroundLeaves.push(
         createEmeraldLeaf(W * 0.48, H * 0.78, s, -2.55, 92 * s, 30 * s, false, 2.1, 0.76)
     );
@@ -677,7 +642,7 @@ function initScene() {
     initShimmerThreads();
 }
 
-// Smooth pointer / touch tracking (normalized -1..1 from viewport center)
+// Smooth pointer / touch tracking
 const targetPointer = { x: 0, y: 0 };
 const pointer = { x: 0, y: 0 };
 
@@ -724,6 +689,116 @@ function resize() {
 window.addEventListener("resize", resize);
 resize();
 
+/**
+ * Draw a 3D-projected petal, sepal, or bud bract with safe gradient fill and hairline strokes.
+ */
+function drawHeadSurface(item, headX, headY, tiltX, tiltY, tiltZ) {
+    const rotBase = rotate3D(item.basePt, tiltX, tiltY, tiltZ);
+    const rotTip = rotate3D(item.tipPt, tiltX, tiltY, tiltZ);
+
+    const bx = headX + rotBase.x;
+    const by = headY + rotBase.y;
+    const tx = headX + rotTip.x;
+    const ty = headY + rotTip.y;
+
+    const grad = safeLinearGradient(bx, by, tx, ty);
+    if (item.type === "petal") {
+        grad.addColorStop(0, "#8a4208");
+        grad.addColorStop(0.45, "#e6a419");
+        grad.addColorStop(1, "#f9cf45");
+    } else if (item.type === "budBract") {
+        grad.addColorStop(0, "#164a1c");
+        grad.addColorStop(0.55, "#1f5f26");
+        grad.addColorStop(1, "#2d7a32");
+    } else {
+        grad.addColorStop(0, "#123f17");
+        grad.addColorStop(0.6, "#1b5621");
+        grad.addColorStop(1, "#2d7a32");
+    }
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    for (let c = 0; c < item.contour.length; c++) {
+        const rp = rotate3D(item.contour[c], tiltX, tiltY, tiltZ);
+        if (c === 0) ctx.moveTo(headX + rp.x, headY + rp.y);
+        else ctx.lineTo(headX + rp.x, headY + rp.y);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    for (let k = 0; k < item.microStrokes.length; k++) {
+        const ms = item.microStrokes[k];
+        const r1 = rotate3D({ x: ms.lx, y: ms.ly, z: ms.lz }, tiltX, tiltY, tiltZ);
+        const r2 = rotate3D({ x: ms.lx2, y: ms.ly2, z: ms.lz2 }, tiltX, tiltY, tiltZ);
+        ctx.strokeStyle = ms.color;
+        ctx.lineWidth = ms.lineWidth;
+        ctx.beginPath();
+        ctx.moveTo(headX + r1.x, headY + r1.y);
+        ctx.lineTo(headX + r2.x, headY + r2.y);
+        ctx.stroke();
+    }
+}
+
+/**
+ * Draw the 3-tone velvety center disk (#1b0b03 dome + 500 golden-angle phyllotaxis dots).
+ */
+function drawReceptacle(item, headX, headY, tiltX, tiltY, tiltZ, scale) {
+    ctx.fillStyle = "#1b0b03";
+    ctx.beginPath();
+    for (let p = 0; p < item.domePerimeter.length; p++) {
+        const rp = rotate3D(item.domePerimeter[p], tiltX, tiltY, tiltZ);
+        if (p === 0) ctx.moveTo(headX + rp.x, headY + rp.y);
+        else ctx.lineTo(headX + rp.x, headY + rp.y);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    if (!item.seedDots) return;
+
+    const dots = item.seedDots;
+    const projectedDots = [];
+    for (let d = 0; d < dots.length; d++) {
+        const dot = dots[d];
+        const rd = rotate3D({ x: dot.lx, y: dot.ly, z: dot.lz }, tiltX, tiltY, tiltZ);
+        if (rd.z < -6 * scale) continue;
+        let vx = 0;
+        let vy = 0;
+        if (dot.isStamen) {
+            const rv = rotate3D({ x: dot.lvx, y: dot.lvy, z: dot.lvz }, tiltX, tiltY, tiltZ);
+            vx = rv.x;
+            vy = rv.y;
+        }
+        projectedDots.push({ dot, rx: rd.x, ry: rd.y, rz: rd.z, vx, vy });
+    }
+    projectedDots.sort((a, b) => a.rz - b.rz);
+
+    const depthScale = 20 * scale;
+    for (let d = 0; d < projectedDots.length; d++) {
+        const pd = projectedDots[d];
+        const shade = clamp(0.45 + (pd.rz / depthScale + 0.4) * 0.6, 0.38, 1.0);
+        const r = Math.floor(pd.dot.rCol * shade);
+        const g = Math.floor(pd.dot.gCol * shade);
+        const b = Math.floor(pd.dot.bCol * shade);
+        const fill = `rgba(${r}, ${g}, ${b}, 0.94)`;
+
+        const dx = headX + pd.rx;
+        const dy = headY + pd.ry;
+        ctx.fillStyle = fill;
+        ctx.beginPath();
+        ctx.arc(dx, dy, pd.dot.size, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (pd.dot.isStamen) {
+            ctx.strokeStyle = fill;
+            ctx.lineWidth = 0.65 * scale;
+            ctx.beginPath();
+            ctx.moveTo(dx, dy);
+            ctx.lineTo(dx + pd.vx * 0.65, dy + pd.vy * 0.65);
+            ctx.stroke();
+        }
+    }
+}
+
 // Animation Loop
 let time = 0;
 function animate() {
@@ -734,7 +809,7 @@ function animate() {
     ctx.fillStyle = "rgba(5, 5, 5, 0.35)"; // Subtle motion trail
     ctx.fillRect(0, 0, W, H);
 
-    // 0. Subtle horizontal silk shimmer lines behind everything
+    // 0. Subtle horizontal silk shimmer lines
     ctx.lineWidth = 0.65;
     for (let i = 0; i < shimmerThreads.length; i++) {
         const st = shimmerThreads[i];
@@ -754,7 +829,6 @@ function animate() {
         ctx.stroke();
     }
 
-    // Precompute sway & tilt per flower
     const frameStates = flowers.map((flower) => {
         const depthFactor = 1 + flower.cz * 0.02;
         const cursorShiftX = pointer.x * 15 * flower.scale * depthFactor;
@@ -782,7 +856,6 @@ function animate() {
         const { flower, swayX, swayY } = frameStates[f];
         const stem = flower.stem;
 
-        // Solid dark-green stem core
         ctx.strokeStyle = "#143d19";
         ctx.lineWidth = stem.stemWidth;
         ctx.lineCap = "round";
@@ -798,7 +871,6 @@ function animate() {
         }
         ctx.stroke();
 
-        // Fuzzy green micro-strokes along stem
         for (let i = 0; i < stem.stemStrokes.length; i++) {
             const st = stem.stemStrokes[i];
             const flex = Math.pow(1 - st.t, 1.35);
@@ -813,7 +885,6 @@ function animate() {
         }
     }
 
-    // Lush solid-core emerald leaves (center heart leaf + side bundle leaves)
     const leafSwayX = Math.sin(time + 0.8) * 5 * (Math.min(W, H) / 750) + pointer.x * 8;
     const leafSwayY = Math.cos(time * 0.8 + 0.8) * 2.5 * (Math.min(W, H) / 750) + pointer.y * 6;
 
@@ -823,7 +894,7 @@ function animate() {
         const dx = flex * leafSwayX + Math.sin(time * 1.1 + leaf.phase) * 2.5 * leaf.scale;
         const dy = flex * leafSwayY + Math.cos(time * 0.9 + leaf.phase) * 1.5 * leaf.scale;
 
-        const grad = ctx.createLinearGradient(
+        const grad = safeLinearGradient(
             leaf.anchorX + dx,
             leaf.anchorY + dy,
             leaf.tipX + dx,
@@ -843,7 +914,6 @@ function animate() {
         ctx.closePath();
         ctx.fill();
 
-        // Glowing green vein & surface strokes
         for (let i = 0; i < leaf.strokes.length; i++) {
             const st = leaf.strokes[i];
             ctx.strokeStyle = st.color;
@@ -864,10 +934,9 @@ function animate() {
         const headY = flower.cy + swayY;
         const items = flower.headItems;
 
-        // Compute sortZ for every petal, sepal, and receptacle in 3D
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
-            if (item.type === "receptacle") {
+            if (item.type === "receptacle" || item.type === "budCore") {
                 const rotApex = rotate3D(item.apex, tiltX, tiltY, tiltZ);
                 item.sortZ = rotApex.z * 0.5;
             } else {
@@ -877,67 +946,16 @@ function animate() {
         }
         items.sort((a, b) => a.sortZ - b.sortZ);
 
-        // Draw each 3D-sorted head element
         for (let i = 0; i < items.length; i++) {
             const item = items[i];
-
-            if (item.type === "petal" || item.type === "sepal") {
-                const rotBase = rotate3D(item.basePt, tiltX, tiltY, tiltZ);
-                const rotTip = rotate3D(item.tipPt, tiltX, tiltY, tiltZ);
-
-                const bx = headX + rotBase.x;
-                const by = headY + rotBase.y;
-                const tx = headX + rotTip.x;
-                const ty = headY + rotTip.y;
-
-                const grad = ctx.createLinearGradient(bx, by, tx, ty);
-                if (item.type === "petal") {
-                    grad.addColorStop(0, "#7a3b06");
-                    grad.addColorStop(0.28, "#c26c0c");
-                    grad.addColorStop(0.62, "#e8a818");
-                    grad.addColorStop(1, "#fbd148");
-                } else {
-                    grad.addColorStop(0, "#0b2e11");
-                    grad.addColorStop(0.6, "#164d1d");
-                    grad.addColorStop(1, "#276e2b");
-                }
-
-                // Opaque filled body
+            if (item.type === "petal" || item.type === "sepal" || item.type === "budBract") {
+                drawHeadSurface(item, headX, headY, tiltX, tiltY, tiltZ);
+            } else if (item.type === "budCore") {
+                const grad = safeLinearGradient(headX, headY + 12 * flower.scale, headX, headY - 14 * flower.scale);
+                grad.addColorStop(0, "#143d19");
+                grad.addColorStop(0.7, "#24662a");
+                grad.addColorStop(1, "#c98a18");
                 ctx.fillStyle = grad;
-                ctx.beginPath();
-                for (let c = 0; c < item.contour.length; c++) {
-                    const rp = rotate3D(item.contour[c], tiltX, tiltY, tiltZ);
-                    if (c === 0) ctx.moveTo(headX + rp.x, headY + rp.y);
-                    else ctx.lineTo(headX + rp.x, headY + rp.y);
-                }
-                ctx.closePath();
-                ctx.fill();
-
-                // Dense directional micro-strokes over the petal/sepal surface
-                for (let k = 0; k < item.microStrokes.length; k++) {
-                    const ms = item.microStrokes[k];
-                    const r1 = rotate3D({ x: ms.lx, y: ms.ly, z: ms.lz }, tiltX, tiltY, tiltZ);
-                    const r2 = rotate3D({ x: ms.lx2, y: ms.ly2, z: ms.lz2 }, tiltX, tiltY, tiltZ);
-                    const x1 = headX + r1.x;
-                    const y1 = headY + r1.y;
-
-                    ctx.strokeStyle = ms.color;
-                    ctx.lineWidth = ms.lineWidth;
-                    ctx.beginPath();
-                    ctx.moveTo(x1, y1);
-                    ctx.lineTo(headX + r2.x, headY + r2.y);
-                    ctx.stroke();
-
-                    if (ms.hasDot) {
-                        ctx.fillStyle = ms.color;
-                        ctx.beginPath();
-                        ctx.arc(x1, y1, ms.dotSize, 0, Math.PI * 2);
-                        ctx.fill();
-                    }
-                }
-            } else if (item.type === "receptacle") {
-                // Opaque dark-espresso 3D dome base (#1a0b03)
-                ctx.fillStyle = "#1a0b03";
                 ctx.beginPath();
                 for (let p = 0; p < item.domePerimeter.length; p++) {
                     const rp = rotate3D(item.domePerimeter[p], tiltX, tiltY, tiltZ);
@@ -946,51 +964,49 @@ function animate() {
                 }
                 ctx.closePath();
                 ctx.fill();
-
-                // Project & Z-sort all 680+ phyllotaxis micro-dots on the dome
-                const dots = item.seedDots;
-                const projectedDots = [];
-                for (let d = 0; d < dots.length; d++) {
-                    const dot = dots[d];
-                    const rd = rotate3D({ x: dot.lx, y: dot.ly, z: dot.lz }, tiltX, tiltY, tiltZ);
-                    if (rd.z < -6 * flower.scale) continue; // Back-face cull far-side dots
-                    let vx = 0;
-                    let vy = 0;
-                    if (dot.isStamen) {
-                        const rv = rotate3D({ x: dot.lvx, y: dot.lvy, z: dot.lvz }, tiltX, tiltY, tiltZ);
-                        vx = rv.x;
-                        vy = rv.y;
-                    }
-                    projectedDots.push({ dot, rx: rd.x, ry: rd.y, rz: rd.z, vx, vy });
-                }
-                projectedDots.sort((a, b) => a.rz - b.rz);
-
-                const depthScale = 22 * flower.scale;
-                for (let d = 0; d < projectedDots.length; d++) {
-                    const pd = projectedDots[d];
-                    const shade = clamp(0.45 + (pd.rz / depthScale + 0.4) * 0.6, 0.38, 1.0);
-                    const r = Math.floor(pd.dot.rCol * shade);
-                    const g = Math.floor(pd.dot.gCol * shade);
-                    const b = Math.floor(pd.dot.bCol * shade);
-                    const fill = `rgba(${r}, ${g}, ${b}, 0.94)`;
-
-                    const dx = headX + pd.rx;
-                    const dy = headY + pd.ry;
-                    ctx.fillStyle = fill;
-                    ctx.beginPath();
-                    ctx.arc(dx, dy, pd.dot.size, 0, Math.PI * 2);
-                    ctx.fill();
-
-                    if (pd.dot.isStamen) {
-                        ctx.strokeStyle = fill;
-                        ctx.lineWidth = 0.65 * flower.scale;
-                        ctx.beginPath();
-                        ctx.moveTo(dx, dy);
-                        ctx.lineTo(dx + pd.vx * 0.65, dy + pd.vy * 0.65);
-                        ctx.stroke();
-                    }
-                }
+            } else if (item.type === "receptacle") {
+                drawReceptacle(item, headX, headY, tiltX, tiltY, tiltZ, flower.scale);
             }
+        }
+
+        // Back-turned flower: draw sculpted green 3D sepal cup (calyx) + neck cleanly on top of petals
+        if (flower.isBackTurned) {
+            if (flower.receptacle) {
+                ctx.fillStyle = "#143d19";
+                ctx.beginPath();
+                for (let p = 0; p < flower.receptacle.domePerimeter.length; p++) {
+                    const rp = rotate3D(flower.receptacle.domePerimeter[p], tiltX, tiltY, tiltZ);
+                    if (p === 0) ctx.moveTo(headX + rp.x, headY + rp.y);
+                    else ctx.lineTo(headX + rp.x, headY + rp.y);
+                }
+                ctx.closePath();
+                ctx.fill();
+            }
+
+            const calyx = flower.calyxItems;
+            for (let c = 0; c < calyx.length; c++) {
+                calyx[c].sortZ = rotate3D(calyx[c].midPt, tiltX, tiltY, tiltZ).z;
+            }
+            calyx.sort((a, b) => a.sortZ - b.sortZ);
+            for (let c = 0; c < calyx.length; c++) {
+                drawHeadSurface(calyx[c], headX, headY, tiltX, tiltY, tiltZ);
+            }
+
+            // Curved green stem neck attaching into the center of the calyx
+            const neckTop = flower.stem.spinePoints[0];
+            const neckNext = flower.stem.spinePoints[2];
+            ctx.strokeStyle = "#1b5621";
+            ctx.lineWidth = flower.stem.stemWidth * 1.15;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(headX, headY + 4 * flower.scale);
+            ctx.quadraticCurveTo(
+                headX + 2 * flower.scale,
+                headY + 18 * flower.scale,
+                neckNext.x + swayX * 0.92,
+                neckNext.y + swayY * 0.92
+            );
+            ctx.stroke();
         }
     }
 
