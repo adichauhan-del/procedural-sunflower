@@ -66,13 +66,13 @@ const shimmerThreads = [];
  */
 function initShimmerThreads() {
     shimmerThreads.length = 0;
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 48; i++) {
         shimmerThreads.push({
-            x: Math.random() * W,
-            y: Math.random() * H,
-            len: 90 + Math.random() * 210,
-            speed: (0.16 + Math.random() * 0.3) * (Math.random() > 0.5 ? 1 : -1),
-            alpha: 0.035 + Math.random() * 0.04,
+            x: W * 0.22 + Math.random() * W * 0.56,
+            y: H * 0.12 + Math.random() * H * 0.72,
+            len: 70 + Math.random() * 190,
+            speed: (0.14 + Math.random() * 0.28) * (Math.random() > 0.5 ? 1 : -1),
+            alpha: 0.04 + Math.random() * 0.04,
             phase: Math.random() * Math.PI * 2,
             warmth: Math.random()
         });
@@ -261,11 +261,12 @@ function buildPainterlyPetal(baseAngle, petalLen, petalWidth, zBase, scale, isIn
     const samplePoint = (rawU, vSide) => {
         const u = clamp(rawU, 0, 1);
         const sinU = Math.max(0, Math.sin(u * Math.PI));
-        const ruffle = u > 0.72 ? Math.sin(u * 18 + rufflePhase) * 0.9 * scale : 0;
-        const widthProfile = Math.pow(sinU, 0.52) * (0.58 + 0.42 * Math.sin(u * Math.PI * 0.84));
-        const localR = 28 * scale + u * petalLen;
+        const ruffle = u > 0.68 ? Math.sin(u * 18 + rufflePhase) * 1.0 * scale : 0;
+        // Classic sunflower petal: broad mid-body tapering to a soft pointed tip
+        const widthProfile = Math.pow(sinU, 0.58) * (1 - Math.pow(u, 2.2) * 0.45);
+        const localR = 27 * scale + u * petalLen;
         const localSpread = vSide * petalWidth * widthProfile + ruffle;
-        const curlZ = zBase + Math.sin(u * Math.PI * 0.65) * 5 * scale - Math.pow(u, 1.75) * 14 * scale;
+        const curlZ = zBase + Math.sin(u * Math.PI * 0.65) * 5.5 * scale - Math.pow(u, 1.75) * 15 * scale;
 
         return {
             lx: cosA * localR - sinA * localSpread,
@@ -274,43 +275,50 @@ function buildPainterlyPetal(baseAngle, petalLen, petalWidth, zBase, scale, isIn
         };
     };
 
-    // Rounded-tip petal contour (u strictly within [0, 1])
+    // Soft pointed-tip petal contour
     const contour = [];
     const steps = 9;
     for (let i = 0; i <= steps; i++) contour.push(samplePoint(i / steps, 1));
-    contour.push(samplePoint(0.99, 0.45));
+    contour.push(samplePoint(0.985, 0.32));
     contour.push(samplePoint(1.0, 0.0));
-    contour.push(samplePoint(0.99, -0.45));
+    contour.push(samplePoint(0.985, -0.32));
     for (let i = steps; i >= 0; i--) contour.push(samplePoint(i / steps, -1));
 
     const basePt = samplePoint(0.0, 0.0);
     const tipPt = samplePoint(1.0, 0.0);
     const midPt = samplePoint(0.5, 0.0);
 
-    // 40 fine glowing golden-yellow & cream-white hairline strokes along petal length & outer rim
+    // 70 dense glowing golden-yellow & cream-white hairline strokes + fuzzy illuminated edge hairs
     const microStrokes = [];
-    const strokeCount = 40;
+    const strokeCount = 70;
     for (let k = 0; k < strokeCount; k++) {
-        const isRim = k < 10;
-        const u = isRim ? 0.25 + (k / 10) * 0.72 : Math.pow(Math.random(), 0.85) * 0.92;
-        const v = isRim ? (k % 2 === 0 ? 0.92 : -0.92) : (Math.random() - 0.5) * 1.7;
+        const isRim = k < 20;
+        const u = isRim ? 0.22 + (k / 20) * 0.76 : Math.pow(Math.random(), 0.85) * 0.94;
+        const v = isRim ? (k % 2 === 0 ? 0.96 : -0.96) : (Math.random() - 0.5) * 1.75;
 
         const pt = samplePoint(u, v);
-        const ptNext = samplePoint(Math.min(1.0, u + 0.08), v);
+        // Edge hairs flare slightly outward for a fuzzy glowing contour
+        const vEnd = isRim ? v * 1.08 : v;
+        const ptNext = samplePoint(Math.min(1.0, u + 0.075), vEnd);
 
-        const color = isRim
-            ? `rgba(255, 245, 195, ${(0.45 + Math.random() * 0.3).toFixed(2)})`
-            : `rgba(255, ${Math.floor(lerp(185, 232, u))}, ${Math.floor(lerp(42, 118, u))}, ${(0.48 + Math.random() * 0.32).toFixed(2)})`;
+        let color;
+        if (isRim) {
+            color = `rgba(255, 246, 200, ${(0.42 + Math.random() * 0.35).toFixed(2)})`;
+        } else if (u < 0.24) {
+            color = `rgba(${Math.floor(lerp(135, 205, u / 0.24))}, ${Math.floor(lerp(62, 118, u / 0.24))}, 12, ${(0.5 + Math.random() * 0.3).toFixed(2)})`;
+        } else {
+            color = `rgba(255, ${Math.floor(lerp(182, 232, u))}, ${Math.floor(lerp(36, 112, u))}, ${(0.46 + Math.random() * 0.34).toFixed(2)})`;
+        }
 
         microStrokes.push({
             lx: pt.lx,
             ly: pt.ly,
-            lz: pt.lz + 0.4 * scale,
+            lz: pt.lz + 0.45 * scale,
             lx2: ptNext.lx,
             ly2: ptNext.ly,
-            lz2: ptNext.lz + 0.4 * scale,
+            lz2: ptNext.lz + 0.45 * scale,
             color,
-            lineWidth: (isRim ? 0.85 : 0.75 + Math.random() * 0.45) * scale
+            lineWidth: (isRim ? 0.75 : 0.7 + Math.random() * 0.45) * scale
         });
     }
 
@@ -619,24 +627,24 @@ function initScene() {
     backgroundLeaves.length = 0;
     const s = Math.min(W, H) / 750;
 
-    // Tight, overlapping center-clustered 5-element bouquet composition
-    createSunflower(W * 0.40, H * 0.28, 25, 1.12 * s, 0.14, 0.32, 0.0, -14, false);  // 1. Top-left hero bloom
-    createSunflower(W * 0.62, H * 0.43, 10, 0.95 * s, 0.08, -0.38, 1.5, 10, false);  // 2. Mid-right bloom
-    createSunflower(W * 0.38, H * 0.63, 16, 0.78 * s, -0.18, 0.42, 3.0, -16, false); // 3. Lower-left bloom
-    createSunflower(W * 0.62, H * 0.66, -8, 0.76 * s, 0.20, 2.45, 4.2, 14, true);    // 4. Lower-right back-turned bloom
-    createSunflowerBud(W * 0.53, H * 0.13, -20, 0.76 * s, 0.10, -0.15, 2.2, 2);      // 5. Top-center spiky unopened bud
+    // Reference-matched 5-element bouquet composition
+    createSunflower(W * 0.39, H * 0.25, 26, 1.22 * s, 0.14, 0.28, 0.0, -14, false);  // 1. Top-left hero bloom
+    createSunflower(W * 0.67, H * 0.42, 12, 1.00 * s, 0.08, -0.32, 1.5, 10, false);  // 2. Mid-right bloom
+    createSunflower(W * 0.34, H * 0.56, 16, 0.80 * s, -0.14, 0.38, 3.0, -16, false); // 3. Lower-left bloom
+    createSunflower(W * 0.67, H * 0.62, -6, 0.76 * s, 0.22, 2.45, 4.2, 14, true);    // 4. Lower-right back-turned bloom
+    createSunflowerBud(W * 0.61, H * 0.12, -20, 0.78 * s, 0.12, -0.18, 2.2, 4);      // 5. Top-center-right spiky unopened bud
 
     flowers.sort((a, b) => a.cz - b.cz);
 
     // Lush solid-core emerald leaves (strictly behind all flower heads)
     backgroundLeaves.push(
-        createEmeraldLeaf(W * 0.50, H * 0.55, s, -2.05, 145 * s, 54 * s, true, 0.8, 0.52)
+        createEmeraldLeaf(W * 0.49, H * 0.52, s, -2.02, 138 * s, 50 * s, true, 0.8, 0.52)
     );
     backgroundLeaves.push(
-        createEmeraldLeaf(W * 0.48, H * 0.78, s, -2.55, 92 * s, 30 * s, false, 2.1, 0.76)
+        createEmeraldLeaf(W * 0.47, H * 0.76, s, -2.52, 88 * s, 28 * s, false, 2.1, 0.76)
     );
     backgroundLeaves.push(
-        createEmeraldLeaf(W * 0.55, H * 0.81, s, -0.58, 88 * s, 28 * s, false, 3.4, 0.80)
+        createEmeraldLeaf(W * 0.55, H * 0.79, s, -0.58, 86 * s, 27 * s, false, 3.4, 0.80)
     );
 
     initShimmerThreads();
